@@ -1,0 +1,965 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AgriWaste AI Presentation</title>
+    
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Chart.js CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    
+    <!-- D3.js CDN -->
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@600;700&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+    
+    <style>
+        /* Define the color palette and fonts using Tailwind's theme extension */
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'brand-bg': '#F9FAFB', /* Light Gray (gray-50) */
+                        'brand-surface': '#FFFFFF',
+                        'brand-primary': '#4F46E5', /* Indigo (indigo-600) */
+                        'brand-secondary': '#10B981', /* Emerald Green */
+                        'brand-text-light': '#4B5563', /* Gray (gray-600) */
+                        'brand-text-heading': '#1F2937', /* Dark Slate (gray-800) */
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        heading: ['Poppins', 'sans-serif'],
+                    }
+                }
+            }
+        }
+
+        /* Base styles */
+        body {
+            background-color: #F9FAFB;
+            color: #4B5563;
+            font-family: 'Inter', sans-serif;
+            -webkit-font-smoothing: antialiased;
+            -moz-osx-font-smoothing: grayscale;
+        }
+
+        /* Slide container for horizontal scrolling effect */
+        #slide-container {
+            transition: transform 0.7s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        /* Classes for entrance animations */
+        .revealable {
+            opacity: 0;
+            transform: translateY(30px);
+            transition: opacity 0.8s ease-out, transform 0.8s ease-out;
+        }
+        .revealed {
+            opacity: 1;
+            transform: translateY(0);
+        }
+
+        
+
+        #animated-map-svg .route-path {
+            stroke-dasharray: 1000;
+            stroke-dashoffset: 1000;
+        }
+        #animated-map-svg .location,
+        #animated-map-svg .route-group,
+        #animated-map-svg .optimizing-indicator {
+            opacity: 0;
+            font-size: 10px;
+            font-family: 'Inter', sans-serif;
+            fill: #4B5563;
+        }
+
+        @keyframes draw-line { to { stroke-dashoffset: 0; } }
+        @keyframes fade-in { to { opacity: 1; } }
+        @keyframes fade-out { to { opacity: 0; } }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* Animation Sequence */
+        .slide-active #animated-map-svg .location {
+            animation: fade-in 0.5s ease-out forwards;
+        }
+        /* 1. Show the "Before" state */
+        .slide-active #animated-map-svg .unoptimized {
+            animation: fade-in 0.3s ease-out 0.7s forwards;
+        }
+        .slide-active #animated-map-svg .unoptimized .route-path {
+            animation: draw-line 1.2s ease-in-out 1s forwards;
+        }
+        /* 2. Show the "Optimizing" process */
+        .slide-active #animated-map-svg .optimizing-indicator {
+            animation: fade-in 0.3s ease-out 2.5s forwards;
+            transform-origin: center;
+        }
+        .slide-active #animated-map-svg .optimizing-indicator path {
+            animation: spin 1.5s linear 2.5s infinite;
+        }
+        /* 3. Transition to "After" state */
+        .slide-active #animated-map-svg .unoptimized {
+            animation: fade-out 0.5s ease-out 3.5s forwards; /* Re-use fade-out to hide the old route */
+        }
+        .slide-active #animated-map-svg .optimizing-indicator {
+            animation: fade-out 0.5s ease-out 3.5s forwards; /* Hide the indicator */
+        }
+        /* 4. Show the "After" state */
+        .slide-active #animated-map-svg .optimized {
+            animation: fade-in 0.3s ease-out 3.7s forwards;
+        }
+        .slide-active #animated-map-svg .optimized .route-path {
+            animation: draw-line 1.2s ease-in-out 4s forwards;
+        }
+        .slide-active #animated-map-svg .optimized .savings-text {
+            opacity: 0;
+            animation: fade-in 0.5s ease-out 5.2s forwards;
+        }
+
+        /* Abstract background particles */
+        @keyframes move-particle {
+            0% { transform: translate(var(--x-start), var(--y-start)); opacity: 0; }
+            20% { opacity: 1; }
+            80% { opacity: 1; }
+            100% { transform: translate(var(--x-end), var(--y-end)); opacity: 0; }
+        }
+        .particle {
+            position: absolute;
+            background-color: #10B981;
+            border-radius: 50%;
+            animation: move-particle infinite;
+            filter: blur(1px);
+        }
+    </style>
+</head>
+<body class="overflow-hidden">
+
+    <div class="flex h-screen w-screen bg-brand-bg">
+        <!-- Progress Bar -->
+        <div class="fixed top-0 left-0 h-1 bg-brand-primary z-50 transition-all duration-500" id="progress-bar"></div>
+        
+        <!-- Sidebar Navigation -->
+        <aside class="w-1/4 lg:w-1/5 h-full bg-brand-surface p-4 lg:p-8 flex-shrink-0 hidden md:flex flex-col justify-center">
+            <h1 class="font-heading text-2xl lg:text-3xl font-bold text-brand-text-heading mb-8">AgriWaste AI</h1>
+            <ul id="sidebar-nav" class="space-y-3 lg:space-y-4">
+                <!-- Links will be injected by JS -->
+            </ul>
+        </aside>
+
+        <!-- Main Content Area -->
+        <main class="w-full md:w-3/4 lg:w-4/5 h-full flex-grow relative overflow-hidden">
+            <div id="slide-container" class="flex h-full w-full">
+                
+                <!-- Slide 1: Title -->
+                <section class="slide w-full h-full flex-shrink-0 flex flex-col justify-center items-center text-center p-8 relative" data-title="Introduction">
+                    <div id="particles-container" class="absolute inset-0 overflow-hidden"></div>
+                    <div class="z-10">
+                        <h1 class="font-heading text-5xl md:text-7xl font-bold text-brand-text-heading revealable">AgriWaste AI</h1>
+                        <p class="text-xl md:text-2xl text-brand-text-light mt-4 max-w-3xl mx-auto revealable" style="transition-delay: 0.2s;">We've Engineered Intelligent Logistics for a Sustainable Future</p>
+                    </div>
+                </section>
+
+                <!-- Slide 2: Mission -->
+                                <section class="slide w-full h-full flex-shrink-0 flex items-center p-8 lg:p-16" data-title="Our Mission">
+                    <div class="w-full grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
+                        <div class="revealable">
+                            <h2 class="font-heading text-4xl lg:text-5xl font-bold text-brand-text-heading">Our Mission: From Chaos to Clarity</h2>
+                            <p class="text-lg mt-4 text-brand-text-light">We designed AgriWaste AI to transform the complex, unpredictable world of agricultural waste into a streamlined, predictable, and valuable asset stream for our partners.</p>
+                        </div>
+                        <div class="revealable" style="transition-delay: 0.2s;">
+                            <div class="flex justify-between items-center text-brand-text-light font-bold mb-2">
+                                <span>Before AgriWaste AI</span>
+                                <span>After AgriWaste AI</span>
+                            </div>
+                            <div id="sankey-flow-container" class="w-full h-[300px] bg-brand-surface border border-gray-200 rounded-lg">
+                                <!-- D3.js will render the meaningful flow diagram here -->
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Slide 3: Architecture -->
+                <section class="slide w-full h-full flex-shrink-0 flex flex-col justify-center items-center text-center p-8" data-title="System Architecture">
+                    <h2 class="font-heading text-4xl lg:text-5xl font-bold text-brand-text-heading revealable">The 4-Phase Architecture of AgriWaste AI</h2>
+                    <p class="text-lg mt-4 text-brand-text-light max-w-3xl mx-auto revealable" style="transition-delay: 0.2s;">Our system is built on four interconnected modules, creating a powerful, end-to-end intelligence loop.</p>
+                    <div class="grid grid-cols-2 lg:grid-cols-4 gap-8 mt-16 w-full max-w-6xl">
+                        <div class="bg-brand-surface p-6 rounded-lg border border-gray-200 shadow-sm revealable" style="transition-delay: 0.4s;">
+                            <h3 class="font-heading text-xl font-bold text-brand-primary">1. Ingest & Forecast</h3>
+                            <p class="mt-2 text-sm text-brand-text-light">Aggregates data and predicting future trends.</p>
+                        </div>
+                        <div class="bg-brand-surface p-6 rounded-lg border border-gray-200 shadow-sm revealable" style="transition-delay: 0.6s;">
+                            <h3 class="font-heading text-xl font-bold text-brand-primary">2. Plan & Source</h3>
+                            <p class="mt-2 text-sm text-brand-text-light">AI engine generates optimal sourcing plans.</p>
+                        </div>
+                        <div class="bg-brand-surface p-6 rounded-lg border border-gray-200 shadow-sm revealable" style="transition-delay: 0.8s;">
+                            <h3 class="font-heading text-xl font-bold text-brand-primary">3. Optimize & Execute</h3>
+                            <p class="mt-2 text-sm text-brand-text-light">Calculates the most efficient logistics routes.</p>
+                        </div>
+                        <div class="bg-brand-surface p-6 rounded-lg border border-gray-200 shadow-sm revealable" style="transition-delay: 1.0s;">
+                            <h3 class="font-heading text-xl font-bold text-brand-primary">4. Analyze & Report</h3>
+                            <p class="mt-2 text-sm text-brand-text-light">Automates BI and KPI tracking.</p>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Slide 4: Data Ingestion -->
+                <section class="slide w-full h-full flex-shrink-0 flex items-center p-8 lg:p-16" data-title="Data Ingestion">
+                     <div class="w-full grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
+                        <div class="revealable">
+                            <h2 class="font-heading text-4xl lg:text-5xl font-bold text-brand-text-heading">Phase 1: How We Capture the Complete Picture</h2>
+                            <p class="text-lg mt-4 text-brand-text-light">Our system's foundation is a robust data aggregation engine. It ingests and structures information from multiple sources in real-time, creating a single source of truth.</p>
+                        </div>
+                        <div id="d3-flowchart-container" class="w-full h-[500px] revealable" style="transition-delay: 0.2s;">
+                            <!-- D3.js will render the flowchart here -->
+                        </div>
+                    </div>
+                </section>
+                
+                <!-- Slide 5: Prediction -->
+                <section class="slide w-full h-full flex-shrink-0 flex items-center p-8 lg:p-16" data-title="Predictive Intelligence">
+                    <div class="w-full grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
+                        <div class="revealable">
+                            <h2 class="font-heading text-4xl lg:text-5xl font-bold text-brand-text-heading">We Don't Just Collect Data, We Forecast With It</h2>
+                            <p class="text-lg mt-4 text-brand-text-light">We've integrated advanced time-series models. Our predictive engine analyzes historical data to accurately forecast future supply volumes and price fluctuations for key resources like rice straw.</p>
+                        </div>
+                        <div class="bg-brand-surface p-6 rounded-lg revealable" style="transition-delay: 0.2s;">
+                           <canvas id="predictionChart"></canvas>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Slide 6: Sourcing -->
+                <section class="slide w-full h-full flex-shrink-0 flex items-center p-8 lg:p-16" data-title="AI Sourcing Engine">
+                    <div class="w-full grid grid-cols-1 lg:grid-cols-5 gap-8 items-center">
+                        <div class="lg:col-span-2 revealable">
+                            <h2 class="font-heading text-4xl lg:text-5xl font-bold text-brand-text-heading">Phase 2: The AI Sourcing Engine</h2>
+                            <p class="text-lg mt-4 text-brand-text-light">This is the core of our AI. The sourcing engine processes all variables—live supply, factory demand, and costs—to compute the most resource-efficient sourcing plans.</p>
+                        </div>
+                        <div class="lg:col-span-3 font-sans text-sm text-center revealable h-[450px]" style="transition-delay: 0.2s;">
+                            <div id="sourcing-flowchart-container" class="w-full h-full">
+                                <!-- D3.js will render the sourcing flowchart here -->
+                            </div>
+                        </div>
+                    </div>
+                </section>
+                
+                <!-- Slide 7: Logistics -->
+                <section class="slide w-full h-full flex-shrink-0 flex items-center p-8 lg:p-16" data-title="Logistics Optimization">
+                    <div class="w-full grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
+                        <div class="revealable">
+                            <h2 class="font-heading text-4xl lg:text-5xl font-bold text-brand-text-heading">Phase 3: Real-Time Route Optimization</h2>
+                            <p class="text-lg mt-4 text-brand-text-light">Our logistics module uses the sourcing plan to calculate the most efficient collection routes, integrating live map and weather data to adapt on the fly.</p>
+                             <div class="mt-6 bg-brand-surface p-4 rounded-lg inline-block text-brand-secondary font-bold revealable" style="transition-delay: 0.4s;">
+                                Live Data Integrated: Google Maps & Weather
+                            </div>
+                        </div>
+                        <div class="bg-brand-surface p-4 rounded-lg aspect-video relative revealable" style="transition-delay: 0.2s;">
+                        <svg id="animated-map-svg" class="absolute inset-0 w-full h-full" viewBox="0 0 400 225">
+                            <!-- SVG Defs for markers and icons can go here if needed -->
+                            <defs>
+                                <!-- A simple farm icon -->
+                                <g id="farm-icon" class="location-icon">
+                                    <rect x="-10" y="-10" width="20" height="10" fill="#A5B4FC" stroke="#4F46E5" stroke-width="1.5" />
+                                    <path d="M -12 0 L 0 -10 L 12 0 Z" transform="translate(0, -10)" fill="#6366F1" stroke="#4F46E5" stroke-width="1.5" />
+                                </g>
+                                <!-- A simple factory icon -->
+                                <g id="factory-icon" class="location-icon">
+                                    <path d="M-15 10 L-15 -5 L -10 0 L -5 -5 L 0 0 L 5 -5 L 10 0 L 15 -5 L 15 10 Z" fill="#34D399" stroke="#065F46" stroke-width="1.5"/>
+                                </g>
+                            </defs>
+
+                            <!-- Locations -->
+                            <g class="location" transform="translate(50, 50)"><use href="#farm-icon"/><text y="22" text-anchor="middle">Farm A</text></g>
+                            <g class="location" transform="translate(150, 180)"><use href="#farm-icon"/><text y="22" text-anchor="middle">Farm B</text></g>
+                            <g class="location" transform="translate(80, 120)"><use href="#farm-icon"/><text y="22" text-anchor="middle">Farm C</text></g>
+                            <g class="location" transform="translate(350, 112.5)"><use href="#factory-icon"/><text y="25" text-anchor="middle">Factory</text></g>
+
+                            <!-- Unoptimized Route -->
+                            <g class="route-group unoptimized">
+                            <path class="route-path" d="M 50 50 L 80 120 L 150 180 L 350 112.5" stroke="#F87171" stroke-width="3" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+                            <text x="140" y="30" fill="#EF4444" class="font-sans font-bold">Unoptimized: 450km</text>
+                            </g>
+
+                            <!-- AI "Thinking" Indicator -->
+                            <g class="optimizing-indicator" transform="translate(350, 60)">
+                                <path d="M0,6 A6,6 0 1,1 0,-6 A6,6 0 0,1 0,6" fill="none" stroke="#4F46E5" stroke-width="2" stroke-dasharray="3 3"/>
+                                <text font-size="9" fill="#4F46E5" text-anchor="middle" y="3">AI</text>
+                            </g>
+
+                            <!-- Optimized Route -->
+                            <g class="route-group optimized">
+                                <path class="route-path" d="M 50 50 L 150 180 L 80 120 L 350 112.5" stroke="#10B981" stroke-width="4" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+                                <text x="180" y="210" font-size="14" fill="#059669" class="font-sans font-bold">Optimized: 380km</text>
+                                <text x="180" y="190" font-size="12" fill="#059669" class="font-sans font-bold savings-text">Savings: 70km</text>
+                            </g>
+                        </svg>
+                    </div>
+                    </div>
+                </section>
+
+                <!-- Slide 8: BI -->
+                <section class="slide w-full h-full flex-shrink-0 flex items-center p-8 lg:p-16" data-title="Business Intelligence">
+                    <div class="w-full">
+                        <div class="text-center max-w-4xl mx-auto revealable">
+                           <h2 class="font-heading text-4xl lg:text-5xl font-bold text-brand-text-heading">Phase 4: Automated Business Intelligence</h2>
+                           <p class="text-lg mt-4 text-brand-text-light">The system provides stakeholders with constant visibility into performance, automatically tracking and visualizing cost savings and environmental impact.</p>
+                        </div>
+                        <div class="mt-12 grid grid-cols-1 lg:grid-cols-2 gap-8 max-w-6xl mx-auto">
+                            <div class="bg-brand-surface p-6 rounded-lg revealable" style="transition-delay: 0.2s;">
+                                <h3 class="text-center font-heading text-xl text-brand-text-heading mb-4">Waste Diverted by Type (Tons)</h3>
+                                <canvas id="donutChart"></canvas>
+                            </div>
+                            <div class="bg-brand-surface p-6 rounded-lg revealable" style="transition-delay: 0.4s;">
+                                <h3 class="text-center font-heading text-xl text-brand-text-heading mb-4">Cost Analysis (USD)</h3>
+                                <canvas id="barChart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Slide 9: Dashboard -->
+                <section class="slide w-full h-full flex-shrink-0 flex items-center p-8 lg:p-16" data-title="The Command Center">
+                    <div class="w-full grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
+                        <div class="revealable">
+                            <h2 class="font-heading text-4xl lg:text-5xl font-bold text-brand-text-heading">The AgriWaste AI Dashboard</h2>
+                            <p class="text-lg mt-4 text-brand-text-light">We've designed an intuitive command center. It provides a single pane of glass for human oversight, data exploration, and manual control when needed.</p>
+                        </div>
+                        <div class="bg-brand-surface p-2 rounded-lg border border-gray-200 shadow-lg aspect-video revealable" style="transition-delay: 0.2s;">
+                        <!-- Modern Dashboard Mockup -->
+                        <div class="w-full h-full flex gap-2">
+                            <!-- Left Column -->
+                            <div class="w-1/3 h-full flex flex-col gap-2">
+                                <!-- Key Metrics -->
+                                <div class="h-1/3 bg-gray-50 rounded-md p-3 flex flex-col justify-between border border-gray-200">
+                                    <h4 class="font-semibold text-gray-600 text-sm">Key Metrics</h4>
+                                    <div class="text-right">
+                                        <p class="text-2xl font-bold text-brand-text-heading">7,250 <span class="text-base font-medium text-gray-500">Tons</span></p>
+                                        <p class="text-sm font-medium text-brand-secondary">+5.2% MoM</p>
+                                    </div>
+                                </div>
+                                <!-- Alerts -->
+                                <div class="h-2/3 bg-gray-50 rounded-md p-3 flex flex-col border border-gray-200">
+                                    <h4 class="font-semibold text-gray-600 text-sm mb-2">Alerts</h4>
+                                    <div class="space-y-2 overflow-y-auto">
+                                        <div class="bg-yellow-100 border-l-4 border-yellow-500 text-yellow-800 p-2 rounded-r-md text-xs">
+                                            <strong>Warning:</strong> High moisture content detected at Farm C.
+                                        </div>
+                                        <div class="bg-blue-100 border-l-4 border-blue-500 text-blue-800 p-2 rounded-r-md text-xs">
+                                            <strong>Info:</strong> Truck 2 ETA updated to 15:45.
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <!-- Right Column -->
+                            <div class="w-2/3 h-full flex flex-col gap-2">
+                                <!-- Live Map -->
+                                <div class="h-1/2 bg-gray-100 rounded-md p-3 relative overflow-hidden border border-gray-200">
+                                    <h4 class="font-semibold text-gray-600 text-sm absolute top-3 left-3 z-10">Live Map</h4>
+                                    <svg class="w-full h-full absolute top-0 left-0 opacity-60" viewBox="0 0 200 100">
+                                        <path d="M-10 80 C 40 10, 60 10, 90 50 S 150 90, 210 40" stroke="#CBD5E1" fill="none" stroke-width="8" />
+                                        <path d="M-10 80 C 40 10, 60 10, 90 50 S 150 90, 210 40" stroke="white" fill="none" stroke-width="2" stroke-dasharray="4"/>
+                                        <circle cx="25" cy="42" r="4" fill="#4F46E5" class="animate-pulse"/>
+                                        <circle cx="180" cy="53" r="4" fill="#10B981"/>
+                                    </svg>
+                                </div>
+                                <!-- Cost Forecast -->
+                                <div class="h-1/2 bg-gray-50 rounded-md p-3 relative flex flex-col justify-end border border-gray-200">
+                                    <h4 class="font-semibold text-gray-600 text-sm absolute top-3 left-3">Cost Forecast</h4>
+                                    <svg class="w-full h-2/3" viewBox="0 0 100 50">
+                                        <g class="opacity-70">
+                                            <rect x="10" y="30" width="15" height="20" fill="#A5B4FC" rx="2"/>
+                                            <rect x="30" y="20" width="15" height="30" fill="#A5B4FC" rx="2"/>
+                                            <rect x="50" y="25" width="15" height="25" fill="#C7D2FE" rx="2"/>
+                                            <rect x="70" y="15" width="15" height="35" fill="#C7D2FE" rx="2"/>
+                                        </g>
+                                    </svg>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    </div>
+                </section>
+                
+                <!-- Slide 10: Value -->
+                <section class="slide w-full h-full flex-shrink-0 flex flex-col justify-center items-center text-center p-8" data-title="Value Proposition">
+                    <h2 class="font-heading text-4xl lg:text-5xl font-bold text-brand-text-heading revealable">The Value We Deliver</h2>
+                    <p class="text-lg mt-4 text-brand-text-light max-w-3xl mx-auto revealable" style="transition-delay: 0.2s;">Our system provides a clear return on investment through four key benefits.</p>
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8 mt-16 w-full max-w-6xl">
+                         <div class="text-center revealable" style="transition-delay: 0.4s;">
+                            <div class="mx-auto bg-brand-primary/10 h-20 w-20 rounded-full flex items-center justify-center"><svg class="h-10 w-10 text-brand-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"></path></svg></div>
+                            <h3 class="font-heading text-xl mt-4 text-brand-text-heading">Drives Down Costs</h3>
+                         </div>
+                         <div class="text-center revealable" style="transition-delay: 0.6s;">
+                            <div class="mx-auto bg-brand-primary/10 h-20 w-20 rounded-full flex items-center justify-center"><svg class="h-10 w-10 text-brand-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg></div>
+                            <h3 class="font-heading text-xl mt-4 text-brand-text-heading">Maximizes Efficiency</h3>
+                         </div>
+                         <div class="text-center revealable" style="transition-delay: 0.8s;">
+                            <div class="mx-auto bg-brand-primary/10 h-20 w-20 rounded-full flex items-center justify-center"><svg class="h-10 w-10 text-brand-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg></div>
+                            <h3 class="font-heading text-xl mt-4 text-brand-text-heading">Provides Predictive Insights</h3>
+                         </div>
+                         <div class="text-center revealable" style="transition-delay: 1.0s;">
+                            <div class="mx-auto bg-brand-primary/10 h-20 w-20 rounded-full flex items-center justify-center"><svg class="h-10 w-10 text-brand-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 18.657A8 8 0 016.343 7.343S7 9 9 10c0-2 .5-5 2.986-7.014A8.003 8.003 0 0117.657 18.657z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.879 16.121A3 3 0 1014.12 11.88l-4.242 4.242z"></path></svg></div>
+                            <h3 class="font-heading text-xl mt-4 text-brand-text-heading">Measures Sustainability</h3>
+                         </div>
+                    </div>
+                </section>
+
+                <!-- Slide 11: Thank You -->
+                <!-- <section class="slide w-full h-full flex-shrink-0 flex flex-col justify-center items-center text-center p-8" data-title="Thank You">
+                    <h1 class="font-heading text-6xl font-bold text-brand-text-heading revealable">Thank You</h1>
+                    <p class="text-2xl text-brand-text-light mt-4 revealable" style="transition-delay: 0.2s;">Questions & Discussion</p>
+                </section> -->
+
+            </div>
+        </main>
+    </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    // --- STATE & CONFIG ---
+    let currentSlideIndex = 0;
+    const slides = document.querySelectorAll('.slide');
+    const totalSlides = slides.length;
+    const slideContainer = document.getElementById('slide-container');
+    const sidebarNav = document.getElementById('sidebar-nav');
+    const progressBar = document.getElementById('progress-bar');
+    
+    const chartInstances = {};
+    // --- INITIALIZATION ---
+    function init() {
+        createSidebar();
+        createParticles(30); // Create background particles for slide 1
+        goToSlide(0);
+        addEventListeners();
+    }
+
+    // --- NAVIGATION & UI UPDATES ---
+    function createSidebar() {
+        slides.forEach((slide, index) => {
+            const title = slide.dataset.title || `Slide ${index + 1}`;
+            const li = document.createElement('li');
+            li.innerHTML = `<a href="#" data-slide-index="${index}" class="sidebar-link block text-brand-text-light hover:text-brand-text-heading transition-colors duration-300 py-1 text-lg">${title}</a>`;
+            sidebarNav.appendChild(li);
+        });
+    }
+
+    function goToSlide(index) {
+        if (index < 0 || index >= totalSlides) return;
+        
+        currentSlideIndex = index;
+
+        // Move slide container
+        slideContainer.style.transform = `translateX(-${currentSlideIndex * 100}%)`;
+
+        // Update UI
+        updateSidebarActiveState();
+        updateProgressBar();
+        
+        // Trigger animations and chart rendering for the new slide
+        handleSlideActivation(currentSlideIndex);
+    }
+    
+    function updateSidebarActiveState() {
+        document.querySelectorAll('.sidebar-link').forEach((link, i) => {
+            if (i === currentSlideIndex) {
+                link.classList.add('text-brand-primary', 'font-bold');
+                link.classList.remove('text-brand-text-light');
+            } else {
+                link.classList.remove('text-brand-primary', 'font-bold');
+                link.classList.add('text-brand-text-light');
+            }
+        });
+    }
+
+    function updateProgressBar() {
+        const progress = (currentSlideIndex / (totalSlides - 1)) * 100;
+        progressBar.style.width = `${progress}%`;
+    }
+    function renderD3Flowchart() {
+    const container = d3.select("#d3-flowchart-container");
+    container.html("");
+
+    const width = container.node().getBoundingClientRect().width;
+    const height = 500;
+
+    const svg = container.append("svg")
+        .attr("width", width)
+        .attr("height", height)
+        .attr("viewBox", `0 0 ${width} ${height}`);
+
+    const nodeData = [
+        // id, text, x, y, width, height, type
+        // LAYOUT CHANGE: Adjusted X values for better spacing
+        { id: 1, text: "Gov Reports",   x: width * 0.35, y: 30,  w: 100, h: 40, type: "source" },
+        { id: 2, text: "LLM",           x: width * 0.55, y: 30,  w: 60,  h: 40, type: "source" },
+        { id: 3, text: "Extracted",     x: width * 0.75, y: 30,  w: 80,  h: 40, type: "source" },
+        { id: 4, text: "Public Gov DB", x: width * 0.70, y: 100, w: 150, h: 40, type: "source" },
+        { id: 5, text: "Government DB", x: width * 0.60, y: 180, w: 150, h: 50, type: "main" },
+        { id: 6, text: "Field Agent App", x: width * 0.25, y: 180, w: 150, h: 50, type: "main" },
+        { id: 7, text: "Our Data Aggregation Engine", x: width / 2, y: 300, w: 250, h: 60, type: "engine" },
+        { id: 8, text: "Unified, Structured Data Lake", x: width / 2, y: 420, w: 300, h: 70, type: "final" }
+    ];
+
+    const linkData = [
+        { source: 1, target: 2 }, { source: 2, target: 3 }, { source: 3, target: 4 },
+        { source: 4, target: 5 }, { source: 5, target: 7 }, { source: 6, target: 7 },
+        { source: 7, target: 8 }
+    ];
+    
+    // I noticed the link from "Extracted" to "Government DB" was missing in the old code vs the image, so I've updated linkData
+    // The old link was from "Extracted" to "Government DB" (3->5), but the image shows 3->4->5, I've implemented the image's logic.
+    const newLinkData = [
+        { source: 1, target: 2 }, { source: 2, target: 3 }, { source: 3, target: 4 }, // Top row flow
+        { source: 4, target: 5 }, // Public DB to Gov DB
+        { source: 6, target: 7 }, // Field App to Engine
+        { source: 5, target: 7 }, // Gov DB to Engine
+        { source: 7, target: 8 }  // Engine to Lake
+    ];
+
+
+    // Define arrow marker
+    svg.append("defs").append("marker")
+        .attr("id", "arrowhead")
+        .attr("viewBox", "-0 -5 10 10")
+        .attr("refX", 5)
+        .attr("refY", 0)
+        .attr("markerWidth", 4)
+        .attr("markerHeight", 4)
+        .attr("orient", "auto")
+        .append("path")
+        .attr("d", "M0,-5L10,0L0,5")
+        .attr("fill", "#4F46E5");
+    
+    const nodeGroups = svg.append("g").selectAll("g")
+        .data(nodeData)
+        .enter().append("g")
+        .attr("transform", d => `translate(${d.x - d.w / 2}, ${d.y - d.h / 2})`)
+        .style("opacity", 0);
+
+    nodeGroups.append("rect")
+        .attr("width", d => d.w)
+        .attr("height", d => d.h)
+        .attr("rx", 8).attr("ry", 8)
+        .style("fill", d => (d.type === 'engine' ? '#E0E7FF' : 'white'))
+        .style("stroke", d => {
+            if (d.type === 'engine') return '#4F46E5';
+            if (d.type === 'final') return '#4B5563';
+            return '#9CA3AF';
+        })
+        .style("stroke-width", d => (d.type === 'engine' || d.type === 'final') ? 2 : 1.5)
+        .style("stroke-dasharray", d => d.type === 'final' ? "4 4" : "none");
+
+    nodeGroups.append("text")
+        .attr("x", d => d.w / 2).attr("y", d => d.h / 2).attr("dy", "0.35em")
+        .attr("text-anchor", "middle")
+        .style("font-family", "Inter, sans-serif")
+        .attr("font-size", d => d.text.length > 15 ? "12px" : "14px")
+        .attr("font-weight", d => (d.type === 'engine' || d.type === 'final') ? "600" : "500")
+        .attr("fill", "#1F2937").text(d => d.text);
+    
+    nodeGroups.transition().duration(500).delay((d,i) => i * 100).style("opacity", 1);
+        
+    svg.append("g").selectAll("path")
+        .data(newLinkData) // Using the corrected link data
+        .enter().append("path")
+        .attr("d", d => {
+            const startNode = nodeData.find(n => n.id === d.source);
+            const endNode = nodeData.find(n => n.id === d.target);
+            
+            // LOGIC FIX: Correctly calculate start/end points for horizontal lines
+            if (startNode.y === endNode.y) {
+                const sx = startNode.x < endNode.x ? startNode.x + startNode.w / 2 : startNode.x - startNode.w / 2;
+                const sy = startNode.y;
+                const ex = startNode.x < endNode.x ? endNode.x - endNode.w / 2 : endNode.x + endNode.w / 2;
+                const ey = endNode.y;
+                return `M ${sx},${sy} L ${ex},${ey}`;
+            }
+
+            const startY = startNode.y + startNode.h / 2;
+            const endY = endNode.y - endNode.h / 2;
+            const dy = endY - startY;
+            return `M ${startNode.x},${startY} C ${startNode.x},${startY + dy / 2} ${endNode.x},${endY - dy / 2} ${endNode.x},${endY}`;
+        })
+        .attr("stroke", "#4F46E5").attr("stroke-width", 2)
+        .attr("marker-end", "url(#arrowhead)").attr("fill", "none")
+        .style("opacity", 0)
+        .transition().duration(500).delay((d,i) => i * 150 + 500).style("opacity", 1);
+}
+
+    // --- ANIMATIONS & CHART RENDERING (LAZY LOADING) ---
+    function handleSlideActivation(index) {
+    // Handle reveal animations for the active slide
+    slides.forEach((slide, i) => {
+        if (i === index) {
+            slide.classList.add('slide-active');
+            // Trigger animations for elements inside the active slide
+            slide.querySelectorAll('.revealable').forEach(el => {
+                // A tiny delay ensures the browser registers the class change for re-animation
+                setTimeout(() => el.classList.add('revealed'), 50);
+            });
+        } else {
+            slide.classList.remove('slide-active');
+            // This is the key change: remove 'revealed' to reset animations on inactive slides.
+            slide.querySelectorAll('.revealable').forEach(el => el.classList.remove('revealed'));
+        }
+    });
+
+        // Specific lazy-rendering logic for slides with D3 or Chart.js
+        switch (index) {
+        case 1: // Mission slide with Sankey
+            renderSankeyFlow();
+            break;
+        case 3: // Data Ingestion slide with D3 Flowchart
+            renderD3Flowchart();
+            break;
+        case 4: // Prediction Chart
+            renderChart('predictionChart', getPredictionChartConfig, 'slide4_prediction');
+            break;
+        case 5: // AI Sourcing Engine
+            renderSourcingFlowchart();
+            break;
+        case 7: // BI Charts
+            renderChart('donutChart', getDonutChartConfig, 'slide7_donut');
+            renderChart('barChart', getBarChartConfig, 'slide7_bar');
+            break;
+    }
+}
+
+    function renderChart(canvasId, getConfig, chartKey) {
+    // Destroy the previous chart instance if it exists, to allow re-animation
+    if (chartInstances[chartKey]) {
+        chartInstances[chartKey].destroy();
+    }
+    
+    const ctx = document.getElementById(canvasId);
+    if (ctx) {
+        // Create the new chart and store it
+        chartInstances[chartKey] = new Chart(ctx, getConfig());
+    }
+}
+    
+    // --- EVENT LISTENERS ---
+    function addEventListeners() {
+        // Keyboard navigation
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowRight') {
+                goToSlide(currentSlideIndex + 1);
+            } else if (e.key === 'ArrowLeft') {
+                goToSlide(currentSlideIndex - 1);
+            }
+        });
+
+        // Sidebar navigation
+        sidebarNav.addEventListener('click', (e) => {
+            e.preventDefault();
+            if (e.target.matches('.sidebar-link')) {
+                const index = parseInt(e.target.dataset.slideIndex, 10);
+                goToSlide(index);
+            }
+        });
+    }
+
+    // --- CHART CONFIGURATIONS ---
+    /* NEW CODE (Chart.js options with corrected, visible text colors) */
+    const globalChartOptions = {
+        responsive: true,
+        maintainAspectRatio: true,
+        plugins: {
+            legend: {
+                labels: { color: '#4B5563', font: { family: 'Inter' } } // brand-text-light
+            }
+        },
+        scales: {
+            x: {
+                ticks: { color: '#4B5563', font: { family: 'Inter' } }, // brand-text-light
+                grid: { color: 'rgba(0, 0, 0, 0.05)' }
+            },
+            y: {
+                ticks: { color: '#4B5563', font: { family: 'Inter' } }, // brand-text-light
+                grid: { color: 'rgba(0, 0, 0, 0.05)' }
+            }
+        },
+        animation: {
+            duration: 1000,
+            easing: 'easeOutQuart'
+        }
+    };
+
+    function getPredictionChartConfig() {
+        return {
+            type: 'line',
+            data: {
+                labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+                datasets: [{
+                    label: 'Historical Price/Ton',
+                    data: [120, 125, 130, 128, 135, 140, 142, null, null, null, null, null],
+                    borderColor: '#4F46E5', // brand-primary
+                    backgroundColor: 'rgba(79, 70, 229, 0.1)',
+                    fill: true,
+                    tension: 0.4
+                }, {
+                    label: 'Forecasted Price/Ton',
+                    data: [null, null, null, null, null, null, 142, 145, 148, 150, 155, 152],
+                    borderColor: '#10B981', // brand-secondary
+                    backgroundColor: 'rgba(16, 185, 129, 0.1)',
+                    borderDash: [5, 5],
+                    fill: true,
+                    tension: 0.4
+                }]
+            },
+            options: { ...globalChartOptions, plugins: { ...globalChartOptions.plugins, title: { display: true, text: 'Rice Straw Price Forecast', color: '#1F2937', font: { size: 16, family: 'Poppins' }}}}
+        };
+    }
+    function renderSankeyFlow() {
+    const container = d3.select("#sankey-flow-container");
+    
+    // Clear the container to allow the animation to be redrawn
+    container.html("");
+
+    const width = container.node().getBoundingClientRect().width;
+    const height = 300;
+
+    const svg = container.append("svg")
+        .attr("width", width)
+        .attr("height", height)
+        .attr("viewBox", `0 0 ${width} ${height}`);
+
+    const sources = [
+        { id: 's1', name: 'Rice Straw', y: height * 0.2 },
+        { id: 's2', name: 'Corn Stover', y: height * 0.5 },
+        { id: 's3', name: 'Other Waste', y: height * 0.8 },
+    ];
+    const destinations = [
+        { id: 'd1', name: 'Factory A', y: height * 0.35 },
+        { id: 'd2', name: 'Factory B', y: height * 0.65 },
+        { id: 'd3', name: 'Landfill', y: height * 0.9 },
+    ];
+
+    // Data for paths
+    const pathData = [
+        { source: 's1', target: 'd2', chaosTarget: 'd3', stroke: '#10B981' }, // Rice Straw -> Factory B (chaos -> Landfill)
+        { source: 's2', target: 'd1', chaosTarget: 'd2', stroke: '#3B82F6' }, // Corn Stover -> Factory A (chaos -> Factory B)
+        { source: 's3', target: 'd3', chaosTarget: 'd1', stroke: '#F59E0B' }, // Other Waste -> Landfill (chaos -> Factory A)
+    ];
+    
+    const lineGenerator = d3.line()
+        .x(d => d.x)
+        .y(d => d.y)
+        .curve(d3.curveBumpX);
+
+    // Draw paths FIRST, so they are behind the text
+    const paths = svg.append("g").selectAll("path")
+        .data(pathData)
+        .enter().append("path")
+        .attr("fill", "none")
+        .attr("stroke", d => d.stroke)
+        .attr("stroke-width", 10) // Slightly thicker for better visual
+        .attr("stroke-opacity", 0.7);
+
+    function updatePaths(state) {
+        paths.transition()
+            .duration(1200)
+            .ease(d3.easeCubicInOut)
+            .attr("d", d => {
+                const startNode = sources.find(s => s.id === d.source);
+                let endNode;
+                if (state === 'clarity') {
+                    endNode = destinations.find(dest => dest.id === d.target);
+                } else { // chaos
+                    endNode = destinations.find(dest => dest.id === d.chaosTarget);
+                }
+                // Adjust X coordinates to give text labels more space
+                const startX = 110; 
+                const endX = width - 110;
+                return lineGenerator([ { x: startX, y: startNode.y }, { x: endX, y: endNode.y } ]);
+            });
+    }
+
+    // Draw nodes (text labels) SECOND, so they appear on top of the paths
+    const nodeGroup = svg.append("g");
+    const drawNodes = (data, x, labelAnchor) => {
+        nodeGroup.selectAll(`.node-${labelAnchor}`).data(data).enter().append("text")
+            .attr("x", x)
+            .attr("y", d => d.y)
+            .attr("text-anchor", labelAnchor)
+            .attr("dominant-baseline", "middle")
+            .attr("font-size", "14px")
+            .attr("font-weight", "500")
+            .attr("fill", "#4B5563")
+            .text(d => d.name)
+            .style("pointer-events", "none"); // Prevent text from blocking mouse events on paths if needed
+    };
+    drawNodes(sources, 20, "start");
+    drawNodes(destinations, width - 20, "end");
+    
+    // Initial state (Chaos)
+    updatePaths('chaos');
+    
+    // Final state (Clarity) - Triggered when slide is active
+    setTimeout(() => updatePaths('clarity'), 500);
+
+    // chartRenderStatus['sankey-flow'] = true;
+}
+    
+    function renderSourcingFlowchart() {
+    const container = d3.select("#sourcing-flowchart-container");
+    container.html("");
+    const width = container.node().getBoundingClientRect().width;
+    const height = 450;
+
+    const svg = container.append("svg")
+        .attr("width", width)
+        .attr("height", height)
+        .attr("viewBox", `0 0 ${width} ${height}`);
+    
+    // DATA RESTRUCTURE: Use a 'textLines' array for precise control over multi-line text.
+    const nodeData = [
+        { id: 1, textLines: ["Live Supply", "Data"],    x: width * 0.2, y: 60, w: 120, h: 50, type: "main" },
+        { id: 2, textLines: ["Factory", "Demand"],      x: width * 0.5, y: 60, w: 120, h: 50, type: "main" },
+        { id: 3, textLines: ["Cost", "Matrix"],          x: width * 0.8, y: 60, w: 120, h: 50, type: "main" },
+        { id: 4, textLines: ["AI Sourcing", "Algorithm"], x: width / 2, y: 210, w: 150, h: 70, type: "engine" },
+        { id: 5, textLines: ["Sourcing", "Plan"],        x: width / 2, y: 360, w: 150, h: 60, type: "final" }
+    ];
+
+    const linkData = [
+        { source: 1, target: 4 }, { source: 2, target: 4 }, { source: 3, target: 4 },
+        { source: 4, target: 5 }
+    ];
+
+    if (svg.select("#arrowhead").empty()) {
+        svg.append("defs").append("marker")
+            .attr("id", "arrowhead")
+            .attr("viewBox", "-0 -5 10 10").attr("refX", 5).attr("refY", 0)
+            .attr("markerWidth", 4).attr("markerHeight", 4).attr("orient", "auto")
+            .append("path").attr("d", "M0,-5L10,0L0,5").attr("fill", "#4F46E5");
+    }
+
+    const nodeGroups = svg.append("g").selectAll("g")
+        .data(nodeData).enter().append("g")
+        .attr("transform", d => `translate(${d.x - d.w / 2}, ${d.y - d.h / 2})`)
+        .style("opacity", 0);
+
+    nodeGroups.append("rect")
+        .attr("width", d => d.w).attr("height", d => d.h)
+        .attr("rx", 8).attr("ry", 8)
+        .style("fill", d => (d.type === 'engine' ? '#E0E7FF' : 'white'))
+        .style("stroke", d => {
+            if (d.type === 'engine') return '#4F46E5';
+            if (d.type === 'final') return '#4B5563';
+            return '#9CA3AF';
+        })
+        .style("stroke-width", d => (d.type === 'engine' || d.type === 'final') ? 2 : 1.5)
+        .style("stroke-dasharray", d => d.type === 'final' ? "4 4" : "none");
+    
+    // TEXT RENDERING REWRITE: Use a nested D3 selection for robust multi-line and multi-style text.
+    const textNodes = nodeGroups.append("text")
+        .attr("text-anchor", "middle")
+        .style("font-family", "Inter, sans-serif")
+        .attr("font-size", "14px")
+        .attr("fill", "#1F2937");
+    
+    textNodes.selectAll("tspan")
+        .data(d => d.textLines) // Bind the textLines array for each node
+        .enter().append("tspan")
+        .attr("x", function() { return d3.select(this.parentNode).datum().w / 2; })
+        .attr("y", function(d, i) {
+            const parentData = d3.select(this.parentNode).datum();
+            const numLines = parentData.textLines.length;
+            return parentData.h / 2 + (i - (numLines - 1) / 2) * 18; // 18px line-height
+        })
+        .attr("dy", "0.1em")
+        .attr("font-weight", function(d, i) { // d = line text, i = line index
+            const parentData = d3.select(this.parentNode).datum();
+            // Special case for node 5 to make "Sourcing" bold.
+            if (parentData.id === 5) {
+                return i === 0 ? "700" : "700"; // Line 0 is bold, others are normal.
+            }
+            return parentData.type === 'engine' ? "600" : "500";
+        })
+        .text(d => d); // Set text for each tspan
+
+    nodeGroups.transition().duration(500).delay((d,i) => i * 100).style("opacity", 1);
+        
+    svg.append("g").selectAll("path").data(linkData).enter().append("path")
+        .attr("d", d => {
+            const startNode = nodeData.find(n => n.id === d.source);
+            const endNode = nodeData.find(n => n.id === d.target);
+            const startY = startNode.y + startNode.h / 2;
+            const endY = endNode.y - endNode.h / 2;
+            const dy = endY - startY;
+            return `M ${startNode.x},${startY} C ${startNode.x},${startY + dy / 2} ${endNode.x},${endY - dy / 2} ${endNode.x},${endY}`;
+        })
+        .attr("stroke", "#4F46E5").attr("stroke-width", 2)
+        .attr("marker-end", "url(#arrowhead)").attr("fill", "none")
+        .style("opacity", 0)
+        .transition().duration(500).delay((d,i) => i * 150 + 500).style("opacity", 1);
+}
+
+    function getDonutChartConfig() {
+        return {
+            type: 'doughnut',
+            data: {
+                labels: ['Rice Straw', 'Corn Stover', 'Other'],
+                datasets: [{
+                    label: 'Waste Diverted',
+                    data: [1250, 800, 350],
+                    backgroundColor: ['#10B981', '#3B82F6', '#6B7280'],
+                    borderColor: '#1F2937',
+                    borderWidth: 4
+                }]
+            },
+            options: { ...globalChartOptions, scales: { x: { display: false }, y: { display: false } } }
+        };
+    }
+
+    function getBarChartConfig() {
+        return {
+            type: 'bar',
+            data: {
+                labels: ['Q1', 'Q2', 'Q3', 'Q4'],
+                datasets: [{
+                    label: 'Acquisition', data: [15000, 17000, 16000, 18000], backgroundColor: '#10B981'
+                }, {
+                    label: 'Logistics', data: [8000, 9000, 8500, 9500], backgroundColor: '#3B82F6'
+                }, {
+                    label: 'Production', data: [22000, 24000, 23000, 25000], backgroundColor: '#6B7280'
+                }]
+            },
+            options: { ...globalChartOptions, scales: { ...globalChartOptions.scales, x: { stacked: true }, y: { stacked: true } } }
+        };
+    }
+    
+    // --- DECORATIVE ANIMATIONS ---
+    function createParticles(count) {
+        const container = document.getElementById('particles-container');
+        if (!container) return;
+        for (let i = 0; i < count; i++) {
+            const particle = document.createElement('div');
+            const size = Math.random() * 4 + 1;
+            particle.className = 'particle';
+            particle.style.width = `${size}px`;
+            particle.style.height = `${size}px`;
+            particle.style.setProperty('--x-start', `${Math.random() * 100}vw`);
+            particle.style.setProperty('--y-start', `${Math.random() * 100}vh`);
+            particle.style.setProperty('--x-end', `${Math.random() * 100}vw`);
+            particle.style.setProperty('--y-end', `${Math.random() * 100}vh`);
+            particle.style.animationDuration = `${Math.random() * 10 + 5}s`;
+            particle.style.animationDelay = `${Math.random() * 5}s`;
+            container.appendChild(particle);
+        }
+    }
+
+
+    // --- START THE PRESENTATION ---
+    init();
+});
+</script>
+</body>
+</html>
